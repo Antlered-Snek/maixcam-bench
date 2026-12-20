@@ -1,0 +1,18 @@
+id: maixcam_bench
+name: maixcam-bench
+version: 1.0.0
+author: Antlered-Snek
+desc: 'CLI Program for benchmarking YOLO models in the AXModel format on the Maixcam''s Axera NPU.'
+icon: app.png
+files:
+    - app.yaml
+    - app.png
+    - models/yolo26n-fasteners05/model_12748_npu.axmodel
+    - models/yolo26n-fasteners05/model_12748_vnpu.axmodel
+    - models/yolo26n-fasteners05/model_12748.mud
+    - fetch_dataset.py
+    - main.py
+    - models/yolo26n-fasteners04/model_11705_npu.axmodel
+    - models/yolo26n-fasteners04/model_11705.mud
+    - models/yolo26n-fasteners04/model_11705_vnpu.axmodel
+    - dataset/fasteners-manual.ndjson
