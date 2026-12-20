@@ -50,7 +50,7 @@ def box_iou(
 	return intersection / union if union > 0 else 0.0
 
 
-def load_ground_truths(image_id: int, label_path: Path, width: int, height: int) -> list[GroundTruth]:
+def load_ground_truths(image_key: str, label_path: Path, width: int, height: int) -> list[GroundTruth]:
 	ground_truths = []
 	if not label_path.is_file():
 		return ground_truths
@@ -65,7 +65,7 @@ def load_ground_truths(image_id: int, label_path: Path, width: int, height: int)
 		y1 = (center_y - box_height / 2.0) * height
 		x2 = (center_x + box_width / 2.0) * width
 		y2 = (center_y + box_height / 2.0) * height
-		ground_truths.append(GroundTruth(image_id, class_id, (x1, y1, x2, y2)))
+		ground_truths.append(GroundTruth(image_key, class_id, (x1, y1, x2, y2)))
 	return ground_truths
 
 
@@ -80,7 +80,7 @@ def object_field(obj: object, *names: str, default: object = None) -> object:
 	return default
 
 
-def prediction_from_object(image_id: int, obj: object, width: int, height: int) -> Prediction | None:
+def prediction_from_object(image_key: str, obj: object, width: int, height: int) -> Prediction | None:
 	class_id = object_field(obj, "class_id", "category_id", "label", default=0)
 	score = object_field(obj, "score", "confidence", "conf", default=0.0)
 
@@ -116,7 +116,7 @@ def prediction_from_object(image_id: int, obj: object, width: int, height: int) 
 			box[3] * height,
 		)
 
-	return Prediction(image_id, int(class_id), float(score), box)
+	return Prediction(image_key, int(class_id), float(score), box)
 
 
 def average_precision(
@@ -290,7 +290,7 @@ def benchmark(
 	if not model_path.is_file():	raise FileNotFoundError(f"Model artifact not found: {model_path}")
 	if not image_dir.is_dir():		raise FileNotFoundError(f"Image directory not found: {image_dir}")
 
-	detector = nn.YOLO26(model=str(model_path), dual_buff=True)
+	detector = nn.YOLO26(model=str(model_path), dual_buff=False)
 	image_paths = sorted(
 		path
 		for path in image_dir.iterdir()
@@ -346,65 +346,102 @@ def benchmark(
 	if loaded_images == 0:
 		raise RuntimeError("No images could be loaded")
 
-	print(
-		f"Debug: preds={len(predictions)} gts={len(ground_truths)} "
-		f"pred_cls={sorted({p.class_id for p in predictions})} "
-		f"gt_cls={sorted({g.class_id for g in ground_truths})}"
-	)
-	print(f"\nDEBUG preds={len(predictions)} gts={len(ground_truths)}")
-	print(f"DEBUG pred_cls={sorted({p.class_id for p in predictions})} gt_cls={sorted({g.class_id for g in ground_truths})}")
-	if predictions:
-		p = predictions[0]
-		same_gts = [g for g in ground_truths if g.image_key == p.image_key]
-		print(
-			f"DEBUG pred0 key={p.image_key} box={tuple(round(v, 1) for v in p.box)} "
-			f"same_gts={[(g.image_key, tuple(round(v, 1) for v in g.box)) for g in same_gts]}"
-		)
-	if ground_truths:
-		print(f"DEBUG sample_gt:   img={ground_truths[0].image_key} cls={ground_truths[0].class_id} box={tuple(round(v, 1) for v in ground_truths[0].box)}")
-	if predictions and ground_truths:
-		p = predictions[0]
-		same_img_gts = [g for g in ground_truths if g.image_key == p.image_key]
-		if same_img_gts:
-			print(f"DEBUG best_iou_for_pred0={max(box_iou(p.box, g.box) for g in same_img_gts):.4f} (same_img_gts={len(same_img_gts)})")
-		else:
-			print(f"DEBUG no GTs on img={p.image_key}")
+	print("=== BENCH_DIAG START ===")
+	print(f"counts: preds={len(predictions)} gts={len(ground_truths)} loaded_images={loaded_images}")
+	print(f"classes: pred={sorted({p.class_id for p in predictions})} gt={sorted({g.class_id for g in ground_truths})}")
+	print(f"label_dir={label_dir} exists={label_dir.exists()}")
 
-	gt_map = defaultdict(list)
-	for g in ground_truths:
-		gt_map[g.image_key].append(g.box)
-	max_iou = max(
-		(box_iou(p.box, gb) for p in predictions for gb in gt_map.get(p.image_key, [])),
-		default=0.0,
-	)
-	print(f"DEBUG max_iou_across_dataset={max_iou:.4f}")
-	gt_map: dict[str, list[tuple[float, float, float, float]]] = defaultdict(list)
-	for g in ground_truths:
-		gt_map[g.image_key].append(g.box)
+	if image_paths:
+		p0 = image_paths[0]
+		lbl0 = label_dir / f"{p0.stem}.txt"
+		print(f"first_img={p0} stem={p0.stem} lbl_exists={lbl0.exists()}")
+		if lbl0.exists():
+			print("first_lbl_lines:", lbl0.read_text().splitlines()[:5])
 
-	best_pair = None
-	best_iou = -1.0
+	if "detector" in locals():
+		print("detector_attrs:", [a for a in dir(detector) if not a.startswith("__")])
+		for fn in ("input_width", "input_height", "input_size", "labels"):
+			if hasattr(detector, fn):
+				attr = getattr(detector, fn)
+				try:
+					print(f"detector.{fn}:", attr() if callable(attr) else attr)
+				except Exception as e:
+					print(f"detector.{fn} err:", e)
+
+	if "objects" in locals() and objects:
+		obj0 = objects[0]
+		print("raw_obj0_type:", type(obj0), "dir:", [a for a in dir(obj0) if not a.startswith("__")])
+		for k in ("x", "y", "w", "h", "x1", "y1", "x2", "y2", "score", "conf", "class_id", "label", "points"):
+			if hasattr(obj0, k):
+				print(f"  obj0.{k} =", getattr(obj0, k))
+
+	gt_by_key = defaultdict(list)
+	pred_by_key = defaultdict(list)
+	for g in ground_truths:
+		gt_by_key[g.image_key].append(g)
 	for p in predictions:
-		for gb in gt_map.get(p.image_key, []):
-			iou = box_iou(p.box, gb)
-			if iou > best_iou:
-				best_iou = iou
-				best_pair = (p, gb)
+		pred_by_key[p.image_key].append(p)
 
-	if best_pair is not None:
-		p, gb = best_pair
-		print(
-			f"DEBUG best_pair key={p.image_key} score={p.score:.3f} iou={best_iou:.4f} "
-			f"pred={tuple(round(v, 1) for v in p.box)} gt={tuple(round(v, 1) for v in gb)}"
-		)
+	shared_keys = sorted(set(gt_by_key) & set(pred_by_key))
+	print(f"unique_pred_keys={len(pred_by_key)} unique_gt_keys={len(gt_by_key)} shared_keys={len(shared_keys)}")
+	print("sample_pred_keys:", list(pred_by_key.keys())[:5])
+	print("sample_gt_keys:", list(gt_by_key.keys())[:5])
 
-	for thresh in (0.10, 0.25, 0.35, 0.50):
-		hits = sum(
-			1
-			for p in predictions
-			if any(box_iou(p.box, gb) >= thresh for gb in gt_map.get(p.image_key, []))
-		)
-		print(f"DEBUG pred_hits_iou>={thresh:.2f}: {hits}/{len(predictions)}")
+	def _iou(a, b):
+		ax1, ay1, ax2, ay2 = a
+		bx1, by1, bx2, by2 = b
+		ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+		ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+		iw, ih = max(0.0, ix2 - ix1), max(0.0, iy2 - iy1)
+		inter = iw * ih
+		if inter <= 0.0:
+			return 0.0
+		area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+		area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+		return inter / max(area_a + area_b - inter, 1e-9)
+
+	def _xywh_to_xyxy(box):
+		x, y, w, h = box
+		return (x, y, x + w, y + h)
+
+	def _cxcywh_to_xyxy(box):
+		cx, cy, w, h = box
+		return (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+
+	def _swap_xy(box):
+		x1, y1, x2, y2 = box
+		return (y1, x1, y2, x2)
+
+	variants = {
+		"as_is": lambda b: b,
+		"xywh_tl": _xywh_to_xyxy,
+		"cxcywh": _cxcywh_to_xyxy,
+		"swap_xy": _swap_xy,
+		"swap_xy_xywh": lambda b: _xywh_to_xyxy(_swap_xy(b)),
+	}
+
+	for name, fn in variants.items():
+		hits50 = 0
+		max_i = 0.0
+		total_p = 0
+		for k in shared_keys:
+			gboxes = [g.box for g in gt_by_key[k]]
+			for p in pred_by_key[k]:
+				total_p += 1
+				pb = fn(p.box)
+				best = max((_iou(pb, gb) for gb in gboxes), default=0.0)
+				if best > max_i:
+					max_i = best
+				if best >= 0.5:
+					hits50 += 1
+		print(f"variant[{name:12s}]: max_iou={max_i:.4f} hits@0.5={hits50}/{total_p}")
+
+	for k in shared_keys[:3]:
+		print(f"KEY {k}:")
+		print("  preds:", [(p.class_id, round(p.score, 3), tuple(round(v, 1) for v in p.box)) for p in pred_by_key[k][:5]])
+		print("  gts:  ", [(g.class_id, tuple(round(v, 1) for v in g.box)) for g in gt_by_key[k][:5]])
+
+	print("=== BENCH_DIAG END ===")
 
 	print("\n\n")
 
@@ -419,8 +456,6 @@ def benchmark(
 		"Model": MODEL_NAME,
 		"Format": "AXModel",
 		"Quantization": "INT8",
-		"Size (MB)": round(artifact_size_mb(model_path), 1),
-		"Images": loaded_images,
 		"Mean Precision": round(metrics["precision"], 4),
 		"Mean Recall": round(metrics["recall"], 4),
 		"mAP50": round(metrics["mAP50"], 4),

@@ -6,8 +6,8 @@ import shutil
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
-from yaspin import yaspin
-from yaspin.spinners import Spinners
+# from yaspin import yaspin
+# from yaspin.spinners import Spinners
 
 
 DATASET_YAML = "./dataset/fasteners-manual.ndjson"
@@ -187,7 +187,7 @@ async def convert_ndjson_to_yolo(
     return yaml_path
 
 
-@yaspin(spinner=Spinners.dots, text="Downloading Dataset...", timer=True)
+# @yaspin(spinner=Spinners.dots, text="Downloading Dataset...", timer=True)
 async def main():
     yaml_path = await convert_ndjson_to_yolo(DATASET_YAML, output_path=DATASET_OUTPUT)
     print("Generated YOLO dataset YAML:", yaml_path)
