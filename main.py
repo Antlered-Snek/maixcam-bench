@@ -5,6 +5,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
+from yaspin import yaspin
+from yaspin.spinners import Spinners
+
+
 
 
 ROOT = Path(__file__).resolve().parent
@@ -250,6 +254,7 @@ def format_table(headers: Sequence[str], row: Sequence[object]) -> str:
 	return "\n".join(lines)
 
 
+@yaspin(spinner=Spinners.dots, text="Benchmarking...", timer=True)
 def benchmark(
 	model_path: Path,
 	image_dir: Path,

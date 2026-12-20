@@ -2,7 +2,7 @@ id: maixcam_bench
 name: maixcam-bench
 version: 1.0.0
 author: Antlered-Snek
-desc: 'CLI Program for benchmarking YOLO models in the AXModel format on the Maixcam''s Axera NPU.'
+desc: 'CLI Program for benchmarking YOLO models in the AXModel format on the Maixcam''s Axera NPU. (Requires yaspin)'
 icon: app.png
 files:
     - app.yaml
