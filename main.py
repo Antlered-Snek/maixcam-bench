@@ -7,26 +7,28 @@ from pathlib import Path
 from typing import Iterable, Sequence
 from yaspin import yaspin
 from yaspin.spinners import Spinners
-
+from collections import defaultdict
 
 
 
 ROOT = Path(__file__).resolve().parent
 MODEL_NAME 		= "yolo26n-fasteners05"
 MODEL_PATH 		= ROOT / "models/yolo26n-fasteners05/model_12748.mud"
-DATASET_PATH 	= ROOT / "dataset/fasteners-manual-b4c80c89"
+DATASET_PATH 	= ROOT / "dataset/fasteners-manual-98748372"
 IMAGE_PATH 		= DATASET_PATH / "images/val"
 LABEL_PATH 		= DATASET_PATH / "labels/val"
 
 
 @dataclass(frozen=True)
 class GroundTruth:
+	image_key: str
 	class_id: int
 	box: tuple[float, float, float, float]
 
 
 @dataclass(frozen=True)
 class Prediction:
+	image_key: str
 	class_id: int
 	score: float
 	box: tuple[float, float, float, float]
@@ -48,7 +50,7 @@ def box_iou(
 	return intersection / union if union > 0 else 0.0
 
 
-def load_ground_truths(label_path: Path, width: int, height: int) -> list[GroundTruth]:
+def load_ground_truths(image_id: int, label_path: Path, width: int, height: int) -> list[GroundTruth]:
 	ground_truths = []
 	if not label_path.is_file():
 		return ground_truths
@@ -63,7 +65,7 @@ def load_ground_truths(label_path: Path, width: int, height: int) -> list[Ground
 		y1 = (center_y - box_height / 2.0) * height
 		x2 = (center_x + box_width / 2.0) * width
 		y2 = (center_y + box_height / 2.0) * height
-		ground_truths.append(GroundTruth(class_id, (x1, y1, x2, y2)))
+		ground_truths.append(GroundTruth(image_id, class_id, (x1, y1, x2, y2)))
 	return ground_truths
 
 
@@ -78,7 +80,7 @@ def object_field(obj: object, *names: str, default: object = None) -> object:
 	return default
 
 
-def prediction_from_object(obj: object, width: int, height: int) -> Prediction | None:
+def prediction_from_object(image_id: int, obj: object, width: int, height: int) -> Prediction | None:
 	class_id = object_field(obj, "class_id", "category_id", "label", default=0)
 	score = object_field(obj, "score", "confidence", "conf", default=0.0)
 
@@ -114,7 +116,7 @@ def prediction_from_object(obj: object, width: int, height: int) -> Prediction |
 			box[3] * height,
 		)
 
-	return Prediction(int(class_id), float(score), box)
+	return Prediction(image_id, int(class_id), float(score), box)
 
 
 def average_precision(
@@ -123,32 +125,47 @@ def average_precision(
 	class_id: int,
 	iou_threshold: float,
 ) -> tuple[float, float, float]:
-	class_predictions = sorted(
+	class_preds = sorted(
 		(pred for pred in predictions if pred.class_id == class_id),
 		key=lambda pred: pred.score,
 		reverse=True,
 	)
-	class_ground_truths = [gt for gt in ground_truths if gt.class_id == class_id]
-	if not class_ground_truths:
+	gts_by_img: dict[str, list[tuple[float, float, float, float]]] = defaultdict(list)
+	total_gt = 0
+	for gt in ground_truths:
+		if gt.class_id == class_id:
+			gts_by_img[gt.image_key].append(gt.box)
+			total_gt += 1
+
+	if total_gt == 0:
 		return 0.0, 0.0, 0.0
 
-	gt_matched = [False] * len(class_ground_truths)
+	matched = {img_key: [False] * len(boxes) for img_key, boxes in gts_by_img.items()}
 	true_positives = []
 	false_positives = []
 
-	for prediction in class_predictions:
+	for pred in class_preds:
+		img_gts = gts_by_img.get(pred.image_key)
+		if not img_gts:
+			true_positives.append(0)
+			false_positives.append(1)
+			continue
+
+		img_matched = matched[pred.image_key]
 		best_index = -1
-		best_iou = 0.0
-		for index, ground_truth in enumerate(class_ground_truths):
-			iou = box_iou(prediction.box, ground_truth.box)
-			if iou > best_iou:
+		best_iou = iou_threshold
+		for index, gt_box in enumerate(img_gts):
+			if img_matched[index]:
+				continue
+			iou = box_iou(pred.box, gt_box)
+			if iou >= best_iou:
 				best_iou = iou
 				best_index = index
 
-		if best_iou >= iou_threshold and not gt_matched[best_index]:
+		if best_index >= 0:
+			img_matched[best_index] = True
 			true_positives.append(1)
 			false_positives.append(0)
-			gt_matched[best_index] = True
 		else:
 			true_positives.append(0)
 			false_positives.append(1)
@@ -157,23 +174,28 @@ def average_precision(
 	cumulative_fp = 0
 	recalls = []
 	precisions = []
-	for is_true_positive, is_false_positive in zip(true_positives, false_positives):
-		cumulative_tp += is_true_positive
-		cumulative_fp += is_false_positive
-		recalls.append(cumulative_tp / len(class_ground_truths))
+	for is_tp, is_fp in zip(true_positives, false_positives):
+		cumulative_tp += is_tp
+		cumulative_fp += is_fp
+		recalls.append(cumulative_tp / total_gt)
 		precisions.append(cumulative_tp / (cumulative_tp + cumulative_fp))
 
-	# 101-point interpolated precision, matching the COCO convention.
+	# 101-point COCO interpolation (monotonic precision envelope).
+	mrec = [0.0] + recalls + [1.0]
+	mpre = [0.0] + precisions + [0.0]
+	for i in range(len(mpre) - 2, -1, -1):
+		mpre[i] = max(mpre[i], mpre[i + 1])
+
 	interpolated = 0.0
-	for recall_level in [index / 100.0 for index in range(101)]:
+	for recall_level in (i / 100.0 for i in range(101)):
 		interpolated += max(
-			(precisions[index] for index in range(len(precisions)) if recalls[index] >= recall_level),
+			(mpre[i] for i in range(len(mrec)) if mrec[i] >= recall_level),
 			default=0.0,
 		)
 	ap = interpolated / 101.0
 
-	precision = cumulative_tp / (cumulative_tp + cumulative_fp) if cumulative_tp + cumulative_fp else 0.0
-	recall = cumulative_tp / len(class_ground_truths)
+	precision = cumulative_tp / (cumulative_tp + cumulative_fp) if (cumulative_tp + cumulative_fp) else 0.0
+	recall = cumulative_tp / total_gt
 	return ap, precision, recall
 
 
@@ -190,18 +212,16 @@ def evaluate(
 	ap50 = []
 	ap50_95 = []
 	for class_id in class_ids:
-		_, precision, recall = average_precision(predictions, ground_truths, class_id, 0.5)
+		class_ap50, precision, recall = average_precision(predictions, ground_truths, class_id, 0.5)
 		precisions.append(precision)
 		recalls.append(recall)
-		class_ap50, _, _ = average_precision(predictions, ground_truths, class_id, 0.5)
 		ap50.append(class_ap50)
-		ap50_95.append(
-			sum(
-				average_precision(predictions, ground_truths, class_id, 0.50 + i * 0.05)[0]
-				for i in range(10)
-			)
-			/ 10.0
-		)
+
+		aps = [class_ap50] + [
+			average_precision(predictions, ground_truths, class_id, 0.50 + i * 0.05)[0]
+			for i in range(1, 10)
+		]
+		ap50_95.append(sum(aps) / 10.0)
 
 	return {
 		"precision": sum(precisions) / len(precisions) if precisions else 0.0,
@@ -281,48 +301,123 @@ def benchmark(
 
 	predictions: list[Prediction] = []
 	ground_truths: list[GroundTruth] = []
+	decode_times = []
 	preprocess_times = []
 	inference_times = []
 	postprocess_times = []
 	loaded_images = 0
+	wall_start = time.perf_counter()
 
-	#  Inference on every image
-	for image_path in image_paths:
-		preprocess_start = time.perf_counter()
+	for image_id, image_path in enumerate(image_paths):
+		image_key = image_path.stem
+		decode_start = time.perf_counter()
 		try:
 			img = image.load(str(image_path))
 		except Exception as error:
 			print(f"Warning: could not load {image_path.name}: {error}")
 			continue
-		width, height = image_size(image, img)
+		decode_times.append((time.perf_counter() - decode_start) * 1000.0)
+
+		target_w, target_h = 480, 640
+		preprocess_start = time.perf_counter()
+		orig_w, orig_h = image_size(image, img)
+		if (orig_w, orig_h) != (target_w, target_h):
+			img_in = img.resize(target_w, target_h, fit=image.Fit.FIT_FILL)
+		else:
+			img_in = img
 		preprocess_times.append((time.perf_counter() - preprocess_start) * 1000.0)
 
 		inference_start = time.perf_counter()
-		objects = detector.detect(img, conf_th=confidence, iou_th=iou_threshold)
+		objects = detector.detect(img_in, conf_th=confidence, iou_th=iou_threshold)
 		inference_times.append((time.perf_counter() - inference_start) * 1000.0)
 
 		postprocess_start = time.perf_counter()
-		label_path = label_dir / f"{image_path.stem}.txt"
-		ground_truths.extend(load_ground_truths(label_path, width, height))
 		for obj in objects:
-			prediction = prediction_from_object(obj, width, height)
+			prediction = prediction_from_object(image_key, obj, target_w, target_h)
 			if prediction is not None:
 				predictions.append(prediction)
 		postprocess_times.append((time.perf_counter() - postprocess_start) * 1000.0)
+
+		label_path = label_dir / f"{image_path.stem}.txt"
+		ground_truths.extend(load_ground_truths(image_key, label_path, target_w, target_h))
 		loaded_images += 1
 
+	wall_elapsed_s = max(time.perf_counter() - wall_start, 1e-9)
 	if loaded_images == 0:
 		raise RuntimeError("No images could be loaded")
 
+	print(
+		f"Debug: preds={len(predictions)} gts={len(ground_truths)} "
+		f"pred_cls={sorted({p.class_id for p in predictions})} "
+		f"gt_cls={sorted({g.class_id for g in ground_truths})}"
+	)
+	print(f"\nDEBUG preds={len(predictions)} gts={len(ground_truths)}")
+	print(f"DEBUG pred_cls={sorted({p.class_id for p in predictions})} gt_cls={sorted({g.class_id for g in ground_truths})}")
+	if predictions:
+		p = predictions[0]
+		same_gts = [g for g in ground_truths if g.image_key == p.image_key]
+		print(
+			f"DEBUG pred0 key={p.image_key} box={tuple(round(v, 1) for v in p.box)} "
+			f"same_gts={[(g.image_key, tuple(round(v, 1) for v in g.box)) for g in same_gts]}"
+		)
+	if ground_truths:
+		print(f"DEBUG sample_gt:   img={ground_truths[0].image_key} cls={ground_truths[0].class_id} box={tuple(round(v, 1) for v in ground_truths[0].box)}")
+	if predictions and ground_truths:
+		p = predictions[0]
+		same_img_gts = [g for g in ground_truths if g.image_key == p.image_key]
+		if same_img_gts:
+			print(f"DEBUG best_iou_for_pred0={max(box_iou(p.box, g.box) for g in same_img_gts):.4f} (same_img_gts={len(same_img_gts)})")
+		else:
+			print(f"DEBUG no GTs on img={p.image_key}")
+
+	gt_map = defaultdict(list)
+	for g in ground_truths:
+		gt_map[g.image_key].append(g.box)
+	max_iou = max(
+		(box_iou(p.box, gb) for p in predictions for gb in gt_map.get(p.image_key, [])),
+		default=0.0,
+	)
+	print(f"DEBUG max_iou_across_dataset={max_iou:.4f}")
+	gt_map: dict[str, list[tuple[float, float, float, float]]] = defaultdict(list)
+	for g in ground_truths:
+		gt_map[g.image_key].append(g.box)
+
+	best_pair = None
+	best_iou = -1.0
+	for p in predictions:
+		for gb in gt_map.get(p.image_key, []):
+			iou = box_iou(p.box, gb)
+			if iou > best_iou:
+				best_iou = iou
+				best_pair = (p, gb)
+
+	if best_pair is not None:
+		p, gb = best_pair
+		print(
+			f"DEBUG best_pair key={p.image_key} score={p.score:.3f} iou={best_iou:.4f} "
+			f"pred={tuple(round(v, 1) for v in p.box)} gt={tuple(round(v, 1) for v in gb)}"
+		)
+
+	for thresh in (0.10, 0.25, 0.35, 0.50):
+		hits = sum(
+			1
+			for p in predictions
+			if any(box_iou(p.box, gb) >= thresh for gb in gt_map.get(p.image_key, []))
+		)
+		print(f"DEBUG pred_hits_iou>={thresh:.2f}: {hits}/{len(predictions)}")
+
+	print("\n\n")
+
 	metrics = evaluate(predictions, ground_truths)
+	decode_ms = sum(decode_times) / len(decode_times)
 	preprocess_ms = sum(preprocess_times) / len(preprocess_times)
 	inference_ms = sum(inference_times) / len(inference_times)
 	postprocess_ms = sum(postprocess_times) / len(postprocess_times)
-	total_ms = preprocess_ms + inference_ms + postprocess_ms
+	compute_ms = preprocess_ms + inference_ms + postprocess_ms
 
 	return {
 		"Model": MODEL_NAME,
-		"Format": "Maix/NPU",
+		"Format": "AXModel",
 		"Quantization": "INT8",
 		"Size (MB)": round(artifact_size_mb(model_path), 1),
 		"Images": loaded_images,
@@ -330,10 +425,12 @@ def benchmark(
 		"Mean Recall": round(metrics["recall"], 4),
 		"mAP50": round(metrics["mAP50"], 4),
 		"mAP50-95": round(metrics["mAP50-95"], 4),
+		"Decode time (ms)": round(decode_ms, 2),
 		"Preprocess time (ms)": round(preprocess_ms, 2),
 		"Inference time (ms)": round(inference_ms, 2),
 		"Postprocess time (ms)": round(postprocess_ms, 2),
-		"FPS": round(1000.0 / total_ms if total_ms > 0 else 0.0, 2),
+		"Compute FPS": round(1000.0 / compute_ms if compute_ms > 0 else 0.0, 2),
+		"Replay FPS": round(loaded_images / wall_elapsed_s, 2),
 	}
 
 
