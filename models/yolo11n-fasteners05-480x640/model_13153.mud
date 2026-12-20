@@ -1,11 +1,11 @@
 
 [basic]
 type = axmodel
-model_npu = model_11705_npu.axmodel
-model_vnpu = model_11705_vnpu.axmodel
+model_npu = model_13153_npu.axmodel
+model_vnpu = model_13153_vnpu.axmodel
 
 [extra]
-model_type = yolo26
+model_type = yolo11
 type=detector
 input_type = rgb
 

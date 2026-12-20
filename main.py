@@ -12,11 +12,17 @@ from collections import defaultdict
 
 
 ROOT = Path(__file__).resolve().parent
-MODEL_NAME 		= "yolo26n-fasteners05"
-MODEL_PATH 		= ROOT / "models/yolo26n-fasteners05/model_12748.mud"
 DATASET_PATH 	= ROOT / "dataset/fasteners-manual-98748372"
 IMAGE_PATH 		= DATASET_PATH / "images/val"
 LABEL_PATH 		= DATASET_PATH / "labels/val"
+
+# YOLO26
+MODEL_NAME 		= "yolo26n-fasteners05"
+MODEL_PATH 		= ROOT / "models/yolo26n-fasteners05-480x640/model_13152.mud"
+
+# YOLO11
+# MODEL_NAME 		= "yolo11n-fasteners05"
+# MODEL_PATH 		= ROOT / "models/yolo11n-fasteners05-480x640/model_13153.mud"
 
 
 @dataclass(frozen=True)
@@ -291,6 +297,7 @@ def benchmark(
 	if not image_dir.is_dir():		raise FileNotFoundError(f"Image directory not found: {image_dir}")
 
 	detector = nn.YOLO26(model=str(model_path), dual_buff=False)
+	# detector = nn.YOLO11(model=str(model_path), dual_buff=False)
 	image_paths = sorted(
 		path
 		for path in image_dir.iterdir()
@@ -318,7 +325,7 @@ def benchmark(
 			continue
 		decode_times.append((time.perf_counter() - decode_start) * 1000.0)
 
-		target_w, target_h = 480, 640
+		target_w, target_h = 640, 480
 		preprocess_start = time.perf_counter()
 		orig_w, orig_h = image_size(image, img)
 		if (orig_w, orig_h) != (target_w, target_h):
@@ -346,104 +353,104 @@ def benchmark(
 	if loaded_images == 0:
 		raise RuntimeError("No images could be loaded")
 
-	print("=== BENCH_DIAG START ===")
-	print(f"counts: preds={len(predictions)} gts={len(ground_truths)} loaded_images={loaded_images}")
-	print(f"classes: pred={sorted({p.class_id for p in predictions})} gt={sorted({g.class_id for g in ground_truths})}")
-	print(f"label_dir={label_dir} exists={label_dir.exists()}")
+	# print("=== BENCH_DIAG START ===")
+	# print(f"counts: preds={len(predictions)} gts={len(ground_truths)} loaded_images={loaded_images}")
+	# print(f"classes: pred={sorted({p.class_id for p in predictions})} gt={sorted({g.class_id for g in ground_truths})}")
+	# print(f"label_dir={label_dir} exists={label_dir.exists()}")
 
-	if image_paths:
-		p0 = image_paths[0]
-		lbl0 = label_dir / f"{p0.stem}.txt"
-		print(f"first_img={p0} stem={p0.stem} lbl_exists={lbl0.exists()}")
-		if lbl0.exists():
-			print("first_lbl_lines:", lbl0.read_text().splitlines()[:5])
+	# if image_paths:
+	# 	p0 = image_paths[0]
+	# 	lbl0 = label_dir / f"{p0.stem}.txt"
+	# 	print(f"first_img={p0} stem={p0.stem} lbl_exists={lbl0.exists()}")
+	# 	if lbl0.exists():
+	# 		print("first_lbl_lines:", lbl0.read_text().splitlines()[:5])
 
-	if "detector" in locals():
-		print("detector_attrs:", [a for a in dir(detector) if not a.startswith("__")])
-		for fn in ("input_width", "input_height", "input_size", "labels"):
-			if hasattr(detector, fn):
-				attr = getattr(detector, fn)
-				try:
-					print(f"detector.{fn}:", attr() if callable(attr) else attr)
-				except Exception as e:
-					print(f"detector.{fn} err:", e)
+	# if "detector" in locals():
+	# 	print("detector_attrs:", [a for a in dir(detector) if not a.startswith("__")])
+	# 	for fn in ("input_width", "input_height", "input_size", "labels"):
+	# 		if hasattr(detector, fn):
+	# 			attr = getattr(detector, fn)
+	# 			try:
+	# 				print(f"detector.{fn}:", attr() if callable(attr) else attr)
+	# 			except Exception as e:
+	# 				print(f"detector.{fn} err:", e)
 
-	if "objects" in locals() and objects:
-		obj0 = objects[0]
-		print("raw_obj0_type:", type(obj0), "dir:", [a for a in dir(obj0) if not a.startswith("__")])
-		for k in ("x", "y", "w", "h", "x1", "y1", "x2", "y2", "score", "conf", "class_id", "label", "points"):
-			if hasattr(obj0, k):
-				print(f"  obj0.{k} =", getattr(obj0, k))
+	# if "objects" in locals() and objects:
+	# 	obj0 = objects[0]
+	# 	print("raw_obj0_type:", type(obj0), "dir:", [a for a in dir(obj0) if not a.startswith("__")])
+	# 	for k in ("x", "y", "w", "h", "x1", "y1", "x2", "y2", "score", "conf", "class_id", "label", "points"):
+	# 		if hasattr(obj0, k):
+	# 			print(f"  obj0.{k} =", getattr(obj0, k))
 
-	gt_by_key = defaultdict(list)
-	pred_by_key = defaultdict(list)
-	for g in ground_truths:
-		gt_by_key[g.image_key].append(g)
-	for p in predictions:
-		pred_by_key[p.image_key].append(p)
+	# gt_by_key = defaultdict(list)
+	# pred_by_key = defaultdict(list)
+	# for g in ground_truths:
+	# 	gt_by_key[g.image_key].append(g)
+	# for p in predictions:
+	# 	pred_by_key[p.image_key].append(p)
 
-	shared_keys = sorted(set(gt_by_key) & set(pred_by_key))
-	print(f"unique_pred_keys={len(pred_by_key)} unique_gt_keys={len(gt_by_key)} shared_keys={len(shared_keys)}")
-	print("sample_pred_keys:", list(pred_by_key.keys())[:5])
-	print("sample_gt_keys:", list(gt_by_key.keys())[:5])
+	# shared_keys = sorted(set(gt_by_key) & set(pred_by_key))
+	# print(f"unique_pred_keys={len(pred_by_key)} unique_gt_keys={len(gt_by_key)} shared_keys={len(shared_keys)}")
+	# print("sample_pred_keys:", list(pred_by_key.keys())[:5])
+	# print("sample_gt_keys:", list(gt_by_key.keys())[:5])
 
-	def _iou(a, b):
-		ax1, ay1, ax2, ay2 = a
-		bx1, by1, bx2, by2 = b
-		ix1, iy1 = max(ax1, bx1), max(ay1, by1)
-		ix2, iy2 = min(ax2, bx2), min(ay2, by2)
-		iw, ih = max(0.0, ix2 - ix1), max(0.0, iy2 - iy1)
-		inter = iw * ih
-		if inter <= 0.0:
-			return 0.0
-		area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
-		area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
-		return inter / max(area_a + area_b - inter, 1e-9)
+	# def _iou(a, b):
+	# 	ax1, ay1, ax2, ay2 = a
+	# 	bx1, by1, bx2, by2 = b
+	# 	ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+	# 	ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+	# 	iw, ih = max(0.0, ix2 - ix1), max(0.0, iy2 - iy1)
+	# 	inter = iw * ih
+	# 	if inter <= 0.0:
+	# 		return 0.0
+	# 	area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+	# 	area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+	# 	return inter / max(area_a + area_b - inter, 1e-9)
 
-	def _xywh_to_xyxy(box):
-		x, y, w, h = box
-		return (x, y, x + w, y + h)
+	# def _xywh_to_xyxy(box):
+	# 	x, y, w, h = box
+	# 	return (x, y, x + w, y + h)
 
-	def _cxcywh_to_xyxy(box):
-		cx, cy, w, h = box
-		return (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+	# def _cxcywh_to_xyxy(box):
+	# 	cx, cy, w, h = box
+	# 	return (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
 
-	def _swap_xy(box):
-		x1, y1, x2, y2 = box
-		return (y1, x1, y2, x2)
+	# def _swap_xy(box):
+	# 	x1, y1, x2, y2 = box
+	# 	return (y1, x1, y2, x2)
 
-	variants = {
-		"as_is": lambda b: b,
-		"xywh_tl": _xywh_to_xyxy,
-		"cxcywh": _cxcywh_to_xyxy,
-		"swap_xy": _swap_xy,
-		"swap_xy_xywh": lambda b: _xywh_to_xyxy(_swap_xy(b)),
-	}
+	# variants = {
+	# 	"as_is": lambda b: b,
+	# 	"xywh_tl": _xywh_to_xyxy,
+	# 	"cxcywh": _cxcywh_to_xyxy,
+	# 	"swap_xy": _swap_xy,
+	# 	"swap_xy_xywh": lambda b: _xywh_to_xyxy(_swap_xy(b)),
+	# }
 
-	for name, fn in variants.items():
-		hits50 = 0
-		max_i = 0.0
-		total_p = 0
-		for k in shared_keys:
-			gboxes = [g.box for g in gt_by_key[k]]
-			for p in pred_by_key[k]:
-				total_p += 1
-				pb = fn(p.box)
-				best = max((_iou(pb, gb) for gb in gboxes), default=0.0)
-				if best > max_i:
-					max_i = best
-				if best >= 0.5:
-					hits50 += 1
-		print(f"variant[{name:12s}]: max_iou={max_i:.4f} hits@0.5={hits50}/{total_p}")
+	# for name, fn in variants.items():
+	# 	hits50 = 0
+	# 	max_i = 0.0
+	# 	total_p = 0
+	# 	for k in shared_keys:
+	# 		gboxes = [g.box for g in gt_by_key[k]]
+	# 		for p in pred_by_key[k]:
+	# 			total_p += 1
+	# 			pb = fn(p.box)
+	# 			best = max((_iou(pb, gb) for gb in gboxes), default=0.0)
+	# 			if best > max_i:
+	# 				max_i = best
+	# 			if best >= 0.5:
+	# 				hits50 += 1
+	# 	print(f"variant[{name:12s}]: max_iou={max_i:.4f} hits@0.5={hits50}/{total_p}")
 
-	for k in shared_keys[:3]:
-		print(f"KEY {k}:")
-		print("  preds:", [(p.class_id, round(p.score, 3), tuple(round(v, 1) for v in p.box)) for p in pred_by_key[k][:5]])
-		print("  gts:  ", [(g.class_id, tuple(round(v, 1) for v in g.box)) for g in gt_by_key[k][:5]])
+	# for k in shared_keys[:3]:
+	# 	print(f"KEY {k}:")
+	# 	print("  preds:", [(p.class_id, round(p.score, 3), tuple(round(v, 1) for v in p.box)) for p in pred_by_key[k][:5]])
+	# 	print("  gts:  ", [(g.class_id, tuple(round(v, 1) for v in g.box)) for g in gt_by_key[k][:5]])
 
-	print("=== BENCH_DIAG END ===")
+	# print("=== BENCH_DIAG END ===")
 
-	print("\n\n")
+	# print("\n\n")
 
 	metrics = evaluate(predictions, ground_truths)
 	decode_ms = sum(decode_times) / len(decode_times)
@@ -492,6 +499,7 @@ def main() -> None:
 
 	headers = list(result)
 	row = [result[header] for header in headers]
+	print("\n\n")
 	print(format_table(headers, row))
 
 	with (ROOT / "benchmarks.log").open("a", encoding="utf-8") as log_file:

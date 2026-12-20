@@ -12,7 +12,10 @@ files:
     - models/yolo26n-fasteners05/model_12748.mud
     - fetch_dataset.py
     - main.py
-    - models/yolo26n-fasteners04/model_11705_npu.axmodel
-    - models/yolo26n-fasteners04/model_11705.mud
-    - models/yolo26n-fasteners04/model_11705_vnpu.axmodel
     - dataset/fasteners-manual.ndjson
+    - models/yolo26n-fasteners05-480x640/model_13152.mud
+    - models/yolo26n-fasteners05-480x640/model_13152_vnpu.axmodel
+    - models/yolo26n-fasteners05-480x640/model_13152_npu.axmodel
+    - models/yolo11n-fasteners05-480x640/model_13153_npu.axmodel
+    - models/yolo11n-fasteners05-480x640/model_13153_vnpu.axmodel
+    - models/yolo11n-fasteners05-480x640/model_13153.mud
